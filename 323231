@@ -1,0 +1,816 @@
+
+local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
+local ThemeManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/PyhTeT/pasholnaxui/refs/heads/main/ThemeManager.lua"))()
+local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+local Lighting = game:GetService("Lighting")
+
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Window = Library:CreateWindow({
+    Title = "DedSamodell | V2",
+    Footer = "https://discord.gg/J7nWUzbazY",
+    NotifySide = "Right",
+    ShowCustomCursor = true
+})
+
+local Tabs = {
+    CF = Window:AddTab("Carfly", "car"),
+    Visuals = Window:AddTab("Visuals", "eye"),
+    ["UI Settings"] = Window:AddTab("UI SETTINGS", "settings")
+}
+
+local CarflySection = Tabs.CF:AddLeftGroupbox("Fly Settings")
+local CarflySpeedSection = Tabs.CF:AddRightGroupbox("Movement Settings")
+local VisualsSection = Tabs.Visuals:AddLeftGroupbox("Camera Settings")
+local SkyboxSection = Tabs.Visuals:AddLeftGroupbox("SkyBox Settings")
+local BadTripSection = Tabs.Visuals:AddLeftGroupbox("Bad Trip")
+local HitSoundsSection = Tabs.Visuals:AddRightGroupbox("HitSounds")
+local BulletTracerSection = Tabs.Visuals:AddLeftGroupbox("BulletTracer")
+local ChamsG = Tabs.Visuals:AddRightGroupbox("Settings")
+local ArmChamsSection = Tabs.Visuals:AddLeftGroupbox("Arm Chams")
+local FullBrightSection = Tabs.Visuals:AddRightGroupbox("FullBright")
+local XraySection = Tabs.Visuals:AddRightGroupbox("X-Ray Settings")
+
+local vehicleSettings = {
+    enabled = false,
+    noClip = false,
+    speed = 100,
+    verticalSpeed = 30,
+    turnSpeed = 3,
+    flightActive = false,
+    stabilize = true,
+    activeVehicles = {},
+    lastScan = 0
+}
+
+local cameraSettings = {
+    fovEnabled = false,
+    fovValue = 70
+}
+
+local Chams = {
+    enabled   = true,
+    rainbow   = false,
+    material  = Enum.Material.ForceField,
+    color     = Color3.fromRGB(160, 0, 255),
+    distance  = 1000,
+    outline   = Color3.fromRGB(255, 255, 255),
+    depthMode = Enum.HighlightDepthMode.AlwaysOnTop
+}
+
+local ArmChams = {
+    Settings = { 
+        enabled = false,
+        rainbow = false,
+        colorHand = Color3.fromRGB(255, 255, 255), 
+        material = Enum.Material.ForceField,
+        transparency = 0.5
+    },
+    Parts = {}
+}
+
+--- ### ПЕРЕМЕННЫЕ X-RAY ### ---
+local v407 = false;
+local v408 = {
+    Enum.Material.Cobblestone,
+    Enum.Material.WoodPlanks,
+    Enum.Material.Metal,
+    Enum.Material.CorrodedMetal,
+    Enum.Material.DiamondPlate
+};
+local v409 = {};
+local xrayTransparency = 0.5;
+
+local original = {} 
+local tracked   = {}
+
+--- ### ЛОГИКА ТРЕЙСЕРОВ ### ---
+local BulletFolder = game.Workspace:FindFirstChild("Const") and game.Workspace.Const:FindFirstChild("Ignore")
+local TracerSettings = {
+    Enabled = false,
+    Rainbow = false,
+    Color = Color3.fromRGB(0, 255, 255), 
+    Thickness = 0.15,
+    Lifetime = 0.5,
+    Transparency = 0.5
+}
+
+--- ### ЛОГИКА BAD TRIP (MANGO MANGO + RGB) ### ---
+local BadTripSettings = {
+    MusicEnabled = false,
+    Volume = 1,
+    ActiveSound = nil,
+    ActiveVisual = nil
+}
+
+local function ToggleBadTrip(state)
+    if state then
+        -- Музыка
+        if not BadTripSettings.ActiveSound then
+            local sound = Instance.new("Sound")
+            sound.Name = "Batrip"
+            sound.SoundId = "rbxassetid://140179571050556"
+            sound.Volume = BadTripSettings.Volume
+            sound.Looped = true
+            sound.Parent = game:GetService("SoundService")
+            BadTripSettings.ActiveSound = sound
+            sound:Play()
+        end
+        -- Эффект свечения экрана
+        if not BadTripSettings.ActiveVisual then
+            local cc = Instance.new("ColorCorrectionEffect")
+            cc.Name = "BadTripEffect"
+            cc.Saturation = 0.5
+            cc.Parent = game:GetService("Lighting")
+            BadTripSettings.ActiveVisual = cc
+        end
+    else
+        -- Очистка
+        if BadTripSettings.ActiveSound then
+            BadTripSettings.ActiveSound:Stop()
+            BadTripSettings.ActiveSound:Destroy()
+            BadTripSettings.ActiveSound = nil
+        end
+        if BadTripSettings.ActiveVisual then
+            BadTripSettings.ActiveVisual:Destroy()
+            BadTripSettings.ActiveVisual = nil
+        end
+    end
+end
+
+local lastPositions = {}
+local AllowedProjectiles = {
+    ["Bullet"] = true,
+    ["Arrow"] = true,
+    ["BlueBullet"] = true
+}
+
+local function createBeam(p1, p2)
+    local distance = (p1 - p2).Magnitude
+    if distance < 0.05 then return end 
+    local trace = Instance.new("Part")
+    trace.Name = "BulletTrace"
+    trace.Anchored = true
+    trace.CanCollide = false
+    trace.CanQuery = false
+    trace.CastShadow = false
+    trace.Material = Enum.Material.ForceField
+    trace.Transparency = TracerSettings.Transparency
+    trace.Color = TracerSettings.Rainbow and Color3.fromHSV(tick() % 5 / 5, 1, 1) or TracerSettings.Color
+    trace.Size = Vector3.new(TracerSettings.Thickness, TracerSettings.Thickness, distance)
+    trace.CFrame = CFrame.new(p1:Lerp(p2, 0.5), p2)
+    trace.Parent = game.Workspace
+    task.delay(TracerSettings.Lifetime, function()
+        if trace then trace:Destroy() end
+    end)
+end
+
+--- ### ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ### ---
+
+local function v413(v410)
+    for _, v412 in ipairs(v408) do
+        if v412 == v410 then
+            return true;
+        end;
+    end;
+    return false;
+end;
+
+local function v419(v414)
+    for _, v416 in ipairs(Workspace:GetChildren()) do
+        if v416:IsA("Model") then
+            for _, v418 in ipairs(v416:GetDescendants()) do
+                if v418:IsA("BasePart") and v413(v418.Material) then
+                    if v414 then
+                        if v409[v418] == nil then
+                            v409[v418] = v418.Transparency;
+                        end;
+                        v418.Transparency = xrayTransparency;
+                    elseif v409[v418] ~= nil then
+                        v418.Transparency = v409[v418];
+                        v409[v418] = nil
+                    end;
+                end;
+            end;
+        end;
+    end;
+end;
+
+local function scanForVehicles()
+    if tick() - vehicleSettings.lastScan < 2 then return end
+    vehicleSettings.lastScan = tick()
+    vehicleSettings.activeVehicles = {}
+    for _, obj in pairs(Workspace:GetDescendants()) do
+        if obj:IsA("Model") then
+            local hasSeat = obj:FindFirstChildWhichIsA("VehicleSeat")
+            local isLikelyVehicle = obj:FindFirstChild("Body") or obj:FindFirstChild("Main") or obj.Name:match("Car") or obj.Name:match("Vehicle")
+            if hasSeat or isLikelyVehicle then
+                local mainPart = obj.PrimaryPart or obj:FindFirstChild("Body") or obj:FindFirstChildWhichIsA("BasePart", true)
+                if mainPart then
+                    table.insert(vehicleSettings.activeVehicles, {
+                        model = obj,
+                        mainPart = mainPart,
+                        seat = hasSeat,
+                    })
+                end
+            end
+        end
+    end
+end
+
+local function applyStabilization(mainPart)
+    if not vehicleSettings.stabilize then return end
+    local currentCF = mainPart.CFrame
+    local lookVector = currentCF.LookVector
+    mainPart.CFrame = CFrame.new(currentCF.Position, currentCF.Position + Vector3.new(lookVector.X, 0, lookVector.Z))
+end
+
+local function isCandidate(m)
+    return m:IsA("Model") and (m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head"))
+end
+
+local function applyToModel(m, state)
+    local highlight = m:FindFirstChild("HighlightChams")
+    if state then
+        if not highlight then
+            highlight = Instance.new("Highlight")
+            highlight.Name = "HighlightChams"
+            highlight.Parent = m
+        end
+
+        local colorToUse = Chams.rainbow and Color3.fromHSV(tick() % 5 / 5, 1, 1) or Chams.color
+
+        highlight.Enabled = true
+        highlight.FillColor = colorToUse
+        highlight.OutlineColor = Chams.outline
+        highlight.DepthMode = Chams.depthMode
+        highlight.FillTransparency = 0.5 
+        for _, p in ipairs(m:GetDescendants()) do
+            if p:IsA("BasePart") then
+                if not original[p] then original[p] = {Material = p.Material, Color = p.Color} end
+                if p.Material ~= Chams.material then p.Material = Chams.material end
+                if p.Color ~= colorToUse then p.Color = colorToUse end
+            end
+        end
+    else
+        if highlight then highlight.Enabled = false end
+        for _, p in ipairs(m:GetDescendants()) do
+            if p:IsA("BasePart") and original[p] then
+                p.Material = original[p].Material
+                p.Color = original[p].Color
+                original[p] = nil
+            end
+        end
+    end
+end
+
+local function track(m)
+    if not m or tracked[m] or m == game.Players.LocalPlayer.Character then return end
+    tracked[m] = true
+end
+
+ArmChams.Update = function()
+    ArmChams.Parts = {}
+    local ignoreFolder = Workspace:FindFirstChild("Const") 
+        and Workspace.Const:FindFirstChild("Ignore")
+        and Workspace.Const.Ignore:FindFirstChild("FPSArms")
+    if ignoreFolder then
+        for _, part in pairs(ignoreFolder:GetDescendants()) do
+            if part:IsA("BasePart") then
+                table.insert(ArmChams.Parts, part)
+            end
+        end
+    end
+end
+
+ArmChams.Apply = function()
+    if not ArmChams.Settings.enabled then return end
+    
+    local colorToUse = ArmChams.Settings.colorHand
+    if ArmChams.Settings.rainbow then
+        colorToUse = Color3.fromHSV(tick() % 5 / 5, 1, 1)
+    end
+
+    for _, p in ipairs(ArmChams.Parts) do
+        if p and p.Parent then 
+            p.Material = ArmChams.Settings.material
+            p.Color = colorToUse
+            p.Transparency = ArmChams.Settings.transparency
+        end
+    end
+end
+
+--- ### ТАБЛИЦА ЗВУКОВ ### ---
+local SoundIds = {
+    OtherHit = "rbxassetid://140134596265975",
+    NoteHit = "rbxassetid://110825574801547",
+    MetalHit = "rbxassetid://95942836778998",
+    RetroHit = "rbxassetid://109303290150567",
+    SphereClank = "rbxassetid://139184101428152",
+    ButtonHit = "rbxassetid://135712815039142",
+    Sahur = "rbxassetid://76635528617446",
+    Neverlose = "rbxassetid://6607204501",
+    Rust = "rbxassetid://1255040462",
+    Default = "rbxassetid://9119561046",
+    UwU = "rbxassetid://8323804973"
+}
+    
+local CurrentVolume = 1
+local SelectedSound = "Default"
+
+local function UpdateHitSound(soundName)
+    SelectedSound = soundName
+    local soundId = SoundIds[soundName] or SoundIds.Default
+    local sound = game:GetService("SoundService"):FindFirstChild("PlayerHitHeadshot")
+    if sound then
+        sound.SoundId = soundId
+        sound.Volume = CurrentVolume
+        sound:Play()
+    else
+        local preview = Instance.new("Sound")
+        preview.Parent = game:GetService("SoundService")
+        preview.SoundId = soundId
+        preview.Volume = CurrentVolume
+        preview:Play()
+        game:GetService("Debris"):AddItem(preview, 2)
+    end
+end
+
+local function SetVolume(value)
+    CurrentVolume = value
+    local sound = game:GetService("SoundService"):FindFirstChild("PlayerHitHeadshot")
+    if sound then sound.Volume = value end
+end
+
+local function ChangeSky(skyName)
+    local l_Lighting_0 = game:GetService("Lighting")
+    local SkyAssets = {
+        Magma = "rbxassetid://16468735533",
+        Water = "rbxassetid://17253866105",
+        Obsidian = "rbxassetid://17253878595",
+        Galaxy = "rbxassetid://13726625670",
+        Void = "rbxassetid://16666915143"
+    }
+    for _, obj in ipairs(l_Lighting_0:GetChildren()) do
+        if obj:IsA("Sky") then obj:Destroy() end
+    end
+    if skyName == "Defalt" or not SkyAssets[skyName] then return end
+    local l_Sky_0 = Instance.new("Sky")
+    l_Sky_0.Name = "ExecutorSky"
+    l_Sky_0.Parent = l_Lighting_0
+    local assetId = SkyAssets[skyName]
+    l_Sky_0.SkyboxBk = assetId
+    l_Sky_0.SkyboxDn = assetId
+    l_Sky_0.SkyboxFt = assetId
+    l_Sky_0.SkyboxLf = assetId
+    l_Sky_0.SkyboxRt = assetId
+    l_Sky_0.SkyboxUp = assetId
+end
+
+local alwaysFullBright = false
+local defaultSettings = {
+    Ambient = Lighting.Ambient,
+    Brightness = Lighting.Brightness,
+    GlobalShadows = Lighting.GlobalShadows,
+    FogEnd = Lighting.FogEnd,
+    OutdoorAmbient = Lighting.OutdoorAmbient
+}
+
+local function enableFullBright()
+    Lighting.Ambient = Color3.new(1, 1, 1)
+    Lighting.Brightness = 2
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 100000
+    Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
+end
+
+local function disableFullBright()
+    Lighting.Ambient = defaultSettings.Ambient
+    Lighting.Brightness = defaultSettings.Brightness
+    Lighting.GlobalShadows = defaultSettings.GlobalShadows
+    Lighting.FogEnd = defaultSettings.FogEnd
+    Lighting.OutdoorAmbient = defaultSettings.OutdoorAmbient
+end
+
+--- ### ИНТЕРФЕЙС ### ---
+
+CarflySection:AddToggle("EnableSystem", {
+    Text = "Включить систему сканирования",
+    Default = false,
+    Callback = function(state)
+        vehicleSettings.enabled = state
+        if not state then
+            for _, vehicle in pairs(vehicleSettings.activeVehicles) do
+                if vehicle.mainPart then
+                    vehicle.mainPart.AssemblyLinearVelocity = Vector3.zero
+                    vehicle.mainPart.AssemblyAngularVelocity = Vector3.zero
+                end
+            end
+            vehicleSettings.flightActive = false
+        else
+            scanForVehicles()
+        end
+    end
+})
+
+local FlightToggle = CarflySection:AddToggle("FlightActive", {
+    Text = "Активировать полёт",
+    Default = false,
+    Callback = function(state) vehicleSettings.flightActive = state end
+})
+
+FlightToggle:AddKeyPicker("FlightKeybind", {
+    Default = "F", SyncToggleState = true, NoUI = false,
+    Text = "Вкл/Выкл Полёт", Mode = "Toggle", 
+    Callback = function(Value) vehicleSettings.flightActive = Value end,
+})
+
+CarflySection:AddToggle("NoClip", {
+    Text = "NoClip-car",
+    Default = false,
+    Callback = function(state)
+        vehicleSettings.noClip = state
+        if not state then
+            for _, vehicle in pairs(vehicleSettings.activeVehicles) do
+                if vehicle.mainPart then
+                    vehicle.mainPart.CFrame = vehicle.mainPart.CFrame + Vector3.new(0, 7, 0)
+                    for _, part in pairs(vehicle.model:GetDescendants()) do
+                        if part:IsA("BasePart") then part.CanCollide = true end
+                    end
+                end
+            end
+        end
+    end
+})
+
+CarflySection:AddToggle("Stabilize", {
+    Text = "Auto Alignment",
+    Default = true,
+    Callback = function(state) vehicleSettings.stabilize = state end
+})
+
+local ArmToggle = ArmChamsSection:AddToggle("ArmChamsToggle", {
+    Text = "Включить Chams (Руки)",
+    Default = false,
+    Callback = function(Value)
+        ArmChams.Settings.enabled = Value
+        if Value then
+            ArmChams.Update()
+            ArmChams.Apply()
+        else
+            for _, p in ipairs(ArmChams.Parts) do
+                if p and p.Parent then
+                    p.Transparency = 0
+                    p.Material = Enum.Material.Plastic 
+                end
+            end
+        end
+    end
+})
+
+ArmToggle:AddColorPicker("ArmColor", {
+    Default = ArmChams.Settings.colorHand,
+    Title = "Цвет рук",
+    Callback = function(Value) 
+        ArmChams.Settings.colorHand = Value 
+        if ArmChams.Settings.enabled then ArmChams.Apply() end
+    end
+})
+
+ArmChamsSection:AddToggle("ArmRainbow", {
+    Text = "Радужные руки (RGB)",
+    Default = false,
+    Callback = function(Value)
+        ArmChams.Settings.rainbow = Value
+        if ArmChams.Settings.enabled then ArmChams.Apply() end
+    end
+})
+
+ArmChamsSection:AddDropdown("ArmMaterial", {
+    Text = "Материал рук",
+    Values = { "Plastic", "ForceField", "Neon", "Glass", "Wood", "Slate" },
+    Default = "ForceField",
+    Callback = function(Value) 
+        ArmChams.Settings.material = Enum.Material[Value] 
+        if ArmChams.Settings.enabled then ArmChams.Apply() end
+    end
+})
+
+ArmChamsSection:AddSlider("ArmTransparency", {
+    Text = "Прозрачность рук",
+    Min = 0, Max = 1, Default = 0.5, Rounding = 1,
+    Callback = function(Value) 
+        ArmChams.Settings.transparency = Value 
+        if ArmChams.Settings.enabled then ArmChams.Apply() end
+    end
+})
+
+CarflySpeedSection:AddSlider("Speed", {
+    Text = "Horizontal Speed", Min = 20, Max = 800, Default = 100, Rounding = 0,
+    Callback = function(value) vehicleSettings.speed = value end
+})
+
+CarflySpeedSection:AddSlider("VSpeed", {
+    Text = "Lifting Speed (N/Ctrl)", Min = 10, Max = 300, Default = 30, Rounding = 0,
+    Callback = function(value) vehicleSettings.verticalSpeed = value end
+})
+
+CarflySpeedSection:AddSlider("TSpeed", {
+    Text = "Turning Speed (←/→)", Min = 1, Max = 15, Default = 3, Rounding = 1,
+    Callback = function(value) vehicleSettings.turnSpeed = value end
+})
+
+VisualsSection:AddToggle("EnableFOV", {
+    Text = "FOV Changer",
+    Default = false,
+    Callback = function(state) cameraSettings.fovEnabled = state end
+})
+
+VisualsSection:AddSlider("FOVValue", { 
+    Text = "FOV", Min = 30, Max = 120, Default = 70, Rounding = 0, 
+    Callback = function(v) cameraSettings.fovValue = v end 
+})
+
+local PlayerChamsToggle = ChamsG:AddToggle("ChamsToggle", {
+    Text = "Enable Chams (Players)",
+    Default = Chams.enabled,
+    Callback = function(v) Chams.enabled = v end
+})
+
+PlayerChamsToggle:AddColorPicker("ChamsColor", {
+    Default = Chams.color,
+    Callback = function(v) Chams.color = v end
+})
+
+ChamsG:AddToggle("PlayerRainbow", {
+    Text = "Радужные игроки (RGB)",
+    Default = false,
+    Callback = function(Value)
+        Chams.rainbow = Value
+    end
+})
+
+ChamsG:AddDropdown("MatDrop", {
+    Text = "Material",
+    Values = { "Plastic", "ForceField", "Neon", "Glass" },
+    Default = "ForceField",
+    Callback = function(v) Chams.material = Enum.Material[v] end
+})
+
+ChamsG:AddSlider("Dist", {
+    Text = "Distance", Default = 1000, Min = 1, Max = 5000, Rounding = 0,
+    Callback = function(v) Chams.distance = v end
+})
+
+local TracerToggle = BulletTracerSection:AddToggle("TracerToggle", {
+    Text = "Включить Трейсеры",
+    Default = false,
+    Callback = function(Value) TracerSettings.Enabled = Value end
+})
+
+TracerToggle:AddColorPicker("TracerColor", {
+    Default = TracerSettings.Color,
+    Title = "Цвет Трейсеров",
+    Callback = function(Value) TracerSettings.Color = Value end
+})
+
+BulletTracerSection:AddToggle("TracerRainbow", {
+    Text = "Радужные трейсеры (RGB)",
+    Default = false,
+    Callback = function(Value)
+        TracerSettings.Rainbow = Value
+    end
+})
+
+BulletTracerSection:AddSlider("TracerTransparency", {
+    Text = "Прозрачность",
+    Min = 0, Max = 1, Default = 0.5, Rounding = 1,
+    Callback = function(Value) TracerSettings.Transparency = Value end
+})
+
+BulletTracerSection:AddSlider("TracerLifetime", {
+    Text = "Life Time (сек)",
+    Min = 0.1, Max = 5, Default = 0.5, Rounding = 1,
+    Callback = function(Value) TracerSettings.Lifetime = Value end
+})
+
+--- ### ИНТЕРФЕЙС BAD TRIP ### ---
+BadTripSection:AddToggle("BadTrip", {
+    Text = "BaDtRiP + RGB Screen",
+    Default = false,
+    Callback = function(Value)
+        BadTripSettings.MusicEnabled = Value
+        ToggleBadTrip(Value)
+    end
+})
+
+BadTripSection:AddSlider("TripVolume", {
+    Text = "Громкость музыки",
+    Min = 0, Max = 10, Default = 1, Rounding = 1,
+    Callback = function(Value)
+        BadTripSettings.Volume = Value
+        if BadTripSettings.ActiveSound then
+            BadTripSettings.ActiveSound.Volume = Value
+        end
+    end
+})
+
+XraySection:AddToggle("XrayToggle", {
+    Text = "Включить X-Ray",
+    Default = false,
+    Callback = function(Value)
+        v407 = Value
+        v419(v407)
+    end
+})
+
+XraySection:AddSlider("XrayTrans", {
+    Text = "Прозрачность стен",
+    Min = 0, Max = 1, Default = 0.5, Rounding = 1,
+    Callback = function(Value)
+        xrayTransparency = Value
+        if v407 then v419(true) end
+    end
+})
+
+SkyboxSection:AddDropdown("SkyboxDrop", {
+    Text = "Смена Неба",
+    Values = { "Defalt", "Magma", "Water", "Obsidian", "Galaxy", "Void" },
+    Default = "Defalt",
+    Callback = function(Value) ChangeSky(Value) end
+})
+
+HitSoundsSection:AddToggle("HitSoundToggle", {
+    Text = "Звук попадания",
+    Default = false,
+    Callback = function(Value) if not Value then SetVolume(0) else SetVolume(CurrentVolume) end end
+})
+
+HitSoundsSection:AddSlider("HitSoundVol", {
+    Text = "Громкость", Min = 0, Max = 10, Default = 1, Rounding = 1,
+    Callback = function(Value) SetVolume(Value) end
+})
+
+HitSoundsSection:AddDropdown("HitSoundSelect", {
+    Text = "Выбор звука",
+    Values = { 
+        "OtherHit", "NoteHit", "MetalHit", "RetroHit", 
+        "SphereClank", "ButtonHit", "Sahur", 
+        "Neverlose", "Rust","Default", "UwU" 
+    },
+    Default = "Default",
+    Callback = function(Value) UpdateHitSound(Value) end
+})
+
+FullBrightSection:AddToggle("FullBrightToggle", {
+    Text = "FullBright (Беспалевный)",
+    Default = false,
+    Callback = function(Value)
+        alwaysFullBright = Value
+        if not Value then disableFullBright() end
+    end
+})
+
+--- ### ЦИКЛЫ ОБНОВЛЕНИЯ ### ---
+
+for _, m in next, Workspace:GetChildren() do if isCandidate(m) then track(m) end end
+Workspace.ChildAdded:Connect(function(m) task.wait(0.1) if isCandidate(m) then track(m) end end)
+
+RunService.RenderStepped:Connect(function()
+    if cameraSettings.fovEnabled then
+        Workspace.CurrentCamera.FieldOfView = cameraSettings.fovValue
+    end
+    if alwaysFullBright then
+        enableFullBright()
+    end
+    
+    if ArmChams.Settings.enabled and ArmChams.Settings.rainbow then
+        ArmChams.Apply()
+    end
+
+    -- RGB Эффект экрана для Bad Trip
+    if BadTripSettings.MusicEnabled and BadTripSettings.ActiveVisual then
+        BadTripSettings.ActiveVisual.TintColor = Color3.fromHSV(tick() % 5 / 5, 0.7, 1)
+    end
+
+    local camPos = Workspace.CurrentCamera.CFrame.Position
+    for m in next, tracked do
+        if not m or not m.Parent then tracked[m] = nil continue end
+        local hrp = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+        if hrp then
+            local dist = (hrp.Position - camPos).Magnitude
+            local shouldBeOn = Chams.enabled and dist <= Chams.distance
+            
+            if shouldBeOn and Chams.rainbow then
+                applyToModel(m, true)
+            end
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if TracerSettings.Enabled and BulletFolder then 
+        local currentBullets = {}
+        for _, obj in ipairs(BulletFolder:GetChildren()) do
+            if AllowedProjectiles[obj.Name] and obj:IsA("BasePart") then
+                local bulletId = obj:GetDebugId()
+                currentBullets[bulletId] = true
+                local currentPos = obj.Position
+                local lastPos = lastPositions[bulletId]
+                if lastPos then
+                    createBeam(lastPos, currentPos)
+                end
+                lastPositions[bulletId] = currentPos
+            end
+        end
+        for id in pairs(lastPositions) do
+            if not currentBullets[id] then lastPositions[id] = nil end
+        end
+    else
+        lastPositions = {}
+    end
+
+    local cam = Workspace.CurrentCamera
+    local camPos = cam.CFrame.Position
+    
+    for m in next, tracked do
+        if not m or not m.Parent then tracked[m] = nil continue end
+        local hrp = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+        if hrp then
+            local dist = (hrp.Position - camPos).Magnitude
+            if not Chams.rainbow or not (Chams.enabled and dist <= Chams.distance) then
+                applyToModel(m, Chams.enabled and dist <= Chams.distance)
+            end
+        end
+    end
+
+    if not vehicleSettings.enabled then return end
+
+    for _, vehicle in pairs(vehicleSettings.activeVehicles) do
+        local mainPart = vehicle.mainPart
+        if not mainPart or not mainPart.Parent then continue end
+        local hasDriver = vehicle.seat and vehicle.seat.Occupant ~= nil
+
+        if vehicleSettings.flightActive and (hasDriver or not vehicle.seat) then
+            local camDir = cam.CFrame.LookVector
+            local moveDir = Vector3.new(camDir.X, 0, camDir.Z).Unit
+            local velocity = Vector3.zero
+            
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then velocity += moveDir * vehicleSettings.speed end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then velocity -= moveDir * vehicleSettings.speed end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then velocity -= Vector3.new(-moveDir.Z, 0, moveDir.X) * vehicleSettings.speed * 0.7 end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then velocity += Vector3.new(-moveDir.Z, 0, moveDir.X) * vehicleSettings.speed * 0.7 end
+            
+            if UserInputService:IsKeyDown(Enum.KeyCode.N) then velocity += Vector3.new(0, vehicleSettings.verticalSpeed, 0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then velocity -= Vector3.new(0, vehicleSettings.verticalSpeed, 0) end
+
+            if UserInputService:IsKeyDown(Enum.KeyCode.Left) then
+                mainPart.CFrame = mainPart.CFrame * CFrame.Angles(0, math.rad(vehicleSettings.turnSpeed), 0)
+            end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Right) then
+                 mainPart.CFrame = mainPart.CFrame * CFrame.Angles(0, math.rad(-vehicleSettings.turnSpeed), 0)
+            end
+
+            applyStabilization(mainPart)
+            mainPart.AssemblyLinearVelocity = velocity
+            mainPart.AssemblyAngularVelocity = Vector3.zero
+        end
+
+        if vehicleSettings.noClip and vehicle.model then
+            for _, part in pairs(vehicle.model:GetDescendants()) do
+                if part:IsA("BasePart") then part.CanCollide = false end
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if v407 then v419(true) end
+        task.wait(3)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if ArmChams.Settings.enabled then
+            ArmChams.Update()
+            if not ArmChams.Settings.rainbow then
+                ArmChams.Apply()
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+ThemeManager:SetFolder("DedSamodellV2")
+SaveManager:SetFolder("DedSamodellV2/configs")
+SaveManager:BuildConfigSection(Tabs["UI Settings"])
+ThemeManager:ApplyToTab(Tabs["UI Settings"])
+Library:SetWatermark("DedSamodell V2 Loaded")
