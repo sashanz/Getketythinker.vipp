@@ -1,4 +1,6 @@
--- LinoriaLib GUI с Silent Aim
+-- New example script written by wally
+-- You can suggest changes with a pull request or something
+
 local repo = 'https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/main/'
 
 local Library = loadstring(game:HttpGet(repo .. 'Library.lua'))()
@@ -22,26 +24,21 @@ local cam = workspace.CurrentCamera
 
 local Tabs = {
     Main = Window:AddTab('Main'),
+    Main2 = Window:AddTab('Combat'),
     ['UI Settings'] = Window:AddTab('UI Settings'),
 }
 
 local LeftGroupBox = Tabs.Main:AddLeftGroupbox('Silent Aim Settings')
+
 local RightGroupBox = Tabs.Main:AddRightGroupbox('FOV Settings')
 
-
 -- =============================================
--- SILENT AIM
+-- SILENT AIM CODE
 -- =============================================
 
 local FOV_SIZE = 100
 local VIEWPORT_CENTER = cam.ViewportSize / 2
 local aimbotEnabled = false
-local showFOV = true
-local showLine = true
-local teamCheck = false
-local sleeperCheck = true
-local renderDistance = 1000
-local hitPart = "Head"
 
 -- TARGET CACHE
 local targets = {}
@@ -81,38 +78,11 @@ local function getClosestTarget()
     local closest = nil
     local closestTarget = nil
     local closestDist = FOV_SIZE
-    local character = LocalPlayer.Character
     
     local cx, cy = center.X, center.Y
     
     for target in pairs(targets) do
-        -- Team check
-        if teamCheck then
-            local head = target:FindFirstChild("Head")
-            if head and head:FindFirstChild("Teamtag") then
-                if head.Teamtag.Enabled == true then
-                    continue
-                end
-            end
-        end
-        
-        -- Sleeper check
-        if sleeperCheck then
-            local humanoid = target:FindFirstChildOfClass("Humanoid")
-            if humanoid and humanoid:GetState() == Enum.HumanoidStateType.Physics then
-                continue
-            end
-        end
-        
-        -- Distance check
-        if character and character:FindFirstChild("HumanoidRootPart") then
-            local dist = (character.HumanoidRootPart.Position - target:GetPivot().Position).Magnitude
-            if dist > renderDistance then
-                continue
-            end
-        end
-        
-        local head = target:FindFirstChild(hitPart) or target:FindFirstChild("Head")
+        local head = target:FindFirstChild("Head")
         if head then
             local pos, on = cam:WorldToViewportPoint(head.Position)
             if on and pos.Z > 0 then
@@ -185,24 +155,86 @@ RunService.RenderStepped:Connect(function()
     local center = VIEWPORT_CENTER
     local cx, cy = center.X, center.Y
     
-    if aimbotEnabled and showFOV then
-        fovCircle.Visible = true
-    else
-        fovCircle.Visible = false
-    end
-    
-    if cachedTargetPos and aimbotEnabled and showLine then
+    if cachedTargetPos and aimbotEnabled then
         local tx, ty = cachedTargetPos.X, cachedTargetPos.Y
         directionLine.From = Vector2.new(cx, cy)
         directionLine.To = Vector2.new(tx, ty)
         directionLine.Visible = true
+        directionLine.Color = Color3.fromRGB(255, 255, 255)
     else
         directionLine.Visible = false
     end
 end)
 
+-- BULLET TRACKING
+local bulletConnections = {}
+local bulletCache = {}
+
+local function trackBullet(bullet)
+    if bulletCache[bullet] then return end
+    if not bullet or not bullet:FindFirstChild("whiz") then return end
+    
+    bulletCache[bullet] = true
+    local target = nil
+    local connection
+    
+    connection = bullet:GetPropertyChangedSignal("CFrame"):Connect(function()
+        if not target then
+            local _, targetObj = getClosestTarget()
+            target = targetObj
+        end
+        
+        if target and target.PrimaryPart then
+            local bp = bullet.CFrame.Position
+            local tp = target.PrimaryPart.Position
+            target.PrimaryPart.CFrame = CFrame.new(bp.X, tp.Y, bp.Z)
+        end
+    end)
+    
+    bulletConnections[bullet] = connection
+    
+    bullet.AncestryChanged:Connect(function()
+        if not bullet.Parent then
+            if connection then connection:Disconnect() end
+            bulletConnections[bullet] = nil
+            bulletCache[bullet] = nil
+        end
+    end)
+end
+
+local function scanBullets()
+    if not aimbotEnabled then return end
+    local ignore = workspace:FindFirstChild("Const")
+    if ignore then ignore = ignore:FindFirstChild("Ignore") end
+    if not ignore then return end
+    
+    for _, child in ipairs(ignore:GetChildren()) do
+        if child:FindFirstChild("whiz") then
+            trackBullet(child)
+        end
+    end
+    
+    ignore.ChildAdded:Connect(trackBullet)
+end
+
+scanBullets()
+
+-- CLEANUP
+task.spawn(function()
+    while true do
+        task.wait(60)
+        for bullet, conn in pairs(bulletConnections) do
+            if not bullet or not bullet.Parent then
+                if conn then conn:Disconnect() end
+                bulletConnections[bullet] = nil
+                bulletCache[bullet] = nil
+            end
+        end
+    end
+end)
+
 -- =============================================
--- GUI
+-- GUI ELEMENTS
 -- =============================================
 
 -- Silent Aim Toggle
@@ -210,17 +242,16 @@ LeftGroupBox:AddToggle('SilentAim', {
     Text = 'Enable Silent Aim',
     Default = false,
     Tooltip = 'Automatically aims at the nearest target',
+
     Callback = function(Value)
         aimbotEnabled = Value
-        if Value then 
-            Library:Notification("Silent Aim ON", 2)
-        else
-            Library:Notification("Silent Aim OFF", 2)
-        end
+        fovCircle.Visible = Value
+        directionLine.Visible = Value
+        if Value then scanBullets() end
     end
 })
 
--- Keybind
+-- Keybind for Silent Aim
 LeftGroupBox:AddLabel('Silent Aim Keybind'):AddKeyPicker('SilentKey', {
     Default = 'MB2',
     SyncToggleState = true,
@@ -228,15 +259,11 @@ LeftGroupBox:AddLabel('Silent Aim Keybind'):AddKeyPicker('SilentKey', {
     Text = 'Silent Aim Key',
     NoUI = false,
     Callback = function(Value)
-        if Value then
-            aimbotEnabled = not aimbotEnabled
-            Toggles.SilentAim:SetValue(aimbotEnabled)
-            Library:Notification("Silent Aim " .. (aimbotEnabled and "ON" or "OFF"), 2)
-        end
+        print('Silent Aim keybind state:', Value)
     end
 })
 
--- FOV Size
+-- FOV Size Slider
 LeftGroupBox:AddSlider('FOVSize', {
     Text = 'FOV Size',
     Default = 100,
@@ -251,7 +278,7 @@ LeftGroupBox:AddSlider('FOVSize', {
     end
 })
 
--- Hit Part
+-- Hit Part Dropdown
 LeftGroupBox:AddDropdown('HitPart', {
     Values = { 'Head', 'HumanoidRootPart', 'Torso', 'LowerTorso', 'RightHand', 'LeftHand', 'RightFoot', 'LeftFoot' },
     Default = 1,
@@ -259,11 +286,11 @@ LeftGroupBox:AddDropdown('HitPart', {
     Text = 'Hit Part',
     Tooltip = 'Which body part to aim at',
     Callback = function(Value)
-        hitPart = Value
+        print('Hit part changed to:', Value)
     end
 })
 
--- FOV Color
+-- FOV Circle Color
 LeftGroupBox:AddLabel('FOV Color'):AddColorPicker('FOVColor', {
     Default = Color3.fromRGB(255, 255, 255),
     Title = 'FOV Circle Color',
@@ -295,25 +322,27 @@ LeftGroupBox:AddSlider('LineThickness', {
     end
 })
 
--- Right Groupbox
+-- Show FOV Circle
 RightGroupBox:AddToggle('ShowFOV', {
     Text = 'Show FOV Circle',
     Default = true,
     Tooltip = 'Show the FOV circle on screen',
     Callback = function(Value)
-        showFOV = Value
+        fovCircle.Visible = aimbotEnabled and Value
     end
 })
 
+-- Show Aim Line
 RightGroupBox:AddToggle('ShowLine', {
     Text = 'Show Aim Line',
     Default = true,
     Tooltip = 'Show the aim line on screen',
     Callback = function(Value)
-        showLine = Value
+        directionLine.Visible = aimbotEnabled and Value
     end
 })
 
+-- FOV Transparency
 RightGroupBox:AddSlider('FOVTransparency', {
     Text = 'FOV Transparency',
     Default = 0.5,
@@ -327,24 +356,27 @@ RightGroupBox:AddSlider('FOVTransparency', {
     end
 })
 
+-- Team Check
 RightGroupBox:AddToggle('TeamCheck', {
     Text = 'Team Check',
     Default = false,
     Tooltip = 'Ignore teammates when aiming',
     Callback = function(Value)
-        teamCheck = Value
+        print('Team check:', Value)
     end
 })
 
+-- Sleeper Check
 RightGroupBox:AddToggle('SleeperCheck', {
     Text = 'Sleeper Check',
     Default = true,
     Tooltip = 'Ignore sleeping players',
     Callback = function(Value)
-        sleeperCheck = Value
+        print('Sleeper check:', Value)
     end
 })
 
+-- Distance Slider
 RightGroupBox:AddSlider('RenderDistance', {
     Text = 'Render Distance',
     Default = 1000,
@@ -354,239 +386,9 @@ RightGroupBox:AddSlider('RenderDistance', {
     Rounding = 0,
     Compact = false,
     Callback = function(Value)
-        renderDistance = Value
+        print('Render distance:', Value)
     end
 })
-
-RightGroupBox:AddSlider('HitChance', {
-    Text = 'Hit Chance',
-    Default = 100,
-    Min = 0,
-    Max = 100,
-    Suffix = '%',
-    Rounding = 0,
-    Compact = false,
-    Callback = function(Value)
-        print('Hit chance:', Value)
-    end
-})
-
-local RunService = game:GetService("RunService")
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-local Workspace = game:GetService("Workspace")
-
--- =============================================
--- HITBOX EXPANDER
--- =============================================
-
-local hitboxEnabled = false
-local hitboxSize = 7
-local hitboxTransparency = 0
-local hitboxColor = Color3.fromRGB(148, 0, 211)
-
-local hitboxList = {}
-local updateConnections = {}
-local playerList = {}
-
-local function CreateHitboxForPlayer(player)
-    if not player:IsA("Model") then return end
-    if not player:FindFirstChild("HumanoidRootPart") then return end
-    if player:FindFirstChild("Fake") then return end
-    if player == LocalPlayer.Character then return end
-    
-    local FakeHead = Instance.new("Part")
-    FakeHead.Name = "Head"
-    FakeHead.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
-    FakeHead.Anchored = false
-    FakeHead.CanCollide = false
-    FakeHead.Transparency = hitboxTransparency
-    FakeHead.Color = hitboxColor
-    FakeHead.Material = Enum.Material.Neon
-    FakeHead.Parent = player
-    
-    local marker = Instance.new("Part")
-    marker.Name = "Fake"
-    marker.Size = Vector3.new(0.1, 0.1, 0.1)
-    marker.Anchored = false
-    marker.CanCollide = false
-    marker.Transparency = 1
-    marker.Parent = player
-    
-    table.insert(hitboxList, FakeHead)
-    table.insert(hitboxList, marker)
-    table.insert(playerList, player)
-    
-    local connection = RunService.RenderStepped:Connect(function()
-        if player and player.Parent and player:FindFirstChild("HumanoidRootPart") then
-            local rootPart = player.HumanoidRootPart
-            if rootPart then
-                local headCFrame = rootPart.CFrame * CFrame.new(0, 1.5, 0)
-                FakeHead.CFrame = headCFrame
-                marker.CFrame = rootPart.CFrame
-            end
-        else
-            connection:Disconnect()
-            FakeHead:Destroy()
-            marker:Destroy()
-            for i, v in pairs(hitboxList) do
-                if v == FakeHead or v == marker then
-                    table.remove(hitboxList, i)
-                end
-            end
-            for i, v in pairs(playerList) do
-                if v == player then
-                    table.remove(playerList, i)
-                end
-            end
-        end
-    end)
-    
-    table.insert(updateConnections, connection)
-end
-
-local function ClearAllHitboxes()
-    for _, connection in pairs(updateConnections) do
-        pcall(function() connection:Disconnect() end)
-    end
-    updateConnections = {}
-    
-    for _, obj in pairs(hitboxList) do
-        pcall(function() obj:Destroy() end)
-    end
-    hitboxList = {}
-    playerList = {}
-end
-
-local function UpdateAllHitboxes()
-    ClearAllHitboxes()
-    
-    if not hitboxEnabled then return end
-    
-    for _, player in pairs(Workspace:GetChildren()) do
-        if player:IsA("Model") and player:FindFirstChild("HumanoidRootPart") and player:FindFirstChild("Head") then
-            if player ~= LocalPlayer.Character then
-                CreateHitboxForPlayer(player)
-            end
-        end
-    end
-end
-
--- Автоматическое обновление хитбоксов
-task.spawn(function()
-    while true do
-        task.wait(0.5)
-        if hitboxEnabled then
-            UpdateAllHitboxes()
-        end
-    end
-end)
-
--- Отслеживаем появление новых игроков
-Workspace.DescendantAdded:Connect(function(descendant)
-    if descendant:IsA("Model") and descendant:FindFirstChild("HumanoidRootPart") and descendant:FindFirstChild("Head") then
-        if descendant ~= LocalPlayer.Character and hitboxEnabled then
-            task.wait(0.1)
-            CreateHitboxForPlayer(descendant)
-        end
-    end
-end)
-
--- =============================================
--- GUI
--- =============================================
-
--- Hitbox Toggle
-LeftGroupBox:Toggle({
-    Name = "Enable Hitbox Expander",
-    Flag = "HitboxEnabled",
-    Default = false,
-    Callback = function(Value)
-        hitboxEnabled = Value
-        if Value then
-            Library:Notification("Hitbox Expander ON", 2)
-            UpdateAllHitboxes()
-        else
-            Library:Notification("Hitbox Expander OFF", 2)
-            ClearAllHitboxes()
-        end
-    end
-})
-
--- Hitbox Size
-LeftGroupBox:Slider({
-    Name = "Hitbox Size",
-    Flag = "HitboxSize",
-    Min = 3,
-    Default = 7,
-    Max = 15,
-    Suffix = "studs",
-    Callback = function(Value)
-        hitboxSize = Value
-        if hitboxEnabled then
-            UpdateAllHitboxes()
-        end
-    end
-})
-
--- Hitbox Transparency
-LeftGroupBox:Slider({
-    Name = "Hitbox Transparency",
-    Flag = "HitboxTransparency",
-    Min = 0,
-    Default = 0,
-    Max = 1,
-    Suffix = "%",
-    Callback = function(Value)
-        hitboxTransparency = Value
-        if hitboxEnabled then
-            for _, obj in pairs(hitboxList) do
-                if obj:IsA("Part") and obj.Name == "Head" then
-                    obj.Transparency = Value
-                end
-            end
-        end
-    end
-})
-
--- Hitbox Color
-LeftGroupBox:Label("Hitbox Color"):Colorpicker({
-    Name = "HitboxColor",
-    Flag = "HitboxColor",
-    Default = Color3.fromRGB(148, 0, 211),
-    Callback = function(Value)
-        hitboxColor = Value
-        if hitboxEnabled then
-            for _, obj in pairs(hitboxList) do
-                if obj:IsA("Part") and obj.Name == "Head" then
-                    obj.Color = Value
-                end
-            end
-        end
-    end
-})
-
--- Keybind
-LeftGroupBox:Label("Toggle Keybind"):Keybind({
-    Name = "HitboxKey",
-    Flag = "HitboxKey",
-    Default = '',
-    Mode = "Toggle",
-    Callback = function(Value)
-        if Value then
-            hitboxEnabled = not hitboxEnabled
-            Toggles.HitboxEnabled:SetValue(hitboxEnabled)
-            if hitboxEnabled then
-                Library:Notification("Hitbox Expander ON", 2)
-                UpdateAllHitboxes()
-            else
-                Library:Notification("Hitbox Expander OFF", 2)
-                ClearAllHitboxes()
-            end
-        end
-    end
-})
-
 
 -- =============================================
 -- UI SETTINGS
@@ -594,22 +396,7 @@ LeftGroupBox:Label("Toggle Keybind"):Keybind({
 
 local MenuGroup = Tabs['UI Settings']:AddLeftGroupbox('Menu')
 
-MenuGroup:AddButton('Unload', function() 
-    Library:Unload() 
-end)
-
-MenuGroup:AddButton('Panic Button', function()
-    for i, v in pairs(Toggles) do
-        if v.SetValue then
-            v:SetValue(false)
-        end
-    end
-    aimbotEnabled = false
-    fovCircle.Visible = false
-    directionLine.Visible = false
-    Library:Notification('Panic Button! All features disabled', 3)
-end)
-
+MenuGroup:AddButton('Unload', function() Library:Unload() end)
 MenuGroup:AddLabel('Menu bind'):AddKeyPicker('MenuKeybind', { 
     Default = 'End', 
     NoUI = true, 
@@ -617,36 +404,6 @@ MenuGroup:AddLabel('Menu bind'):AddKeyPicker('MenuKeybind', {
 })
 
 Library.ToggleKeybind = Options.MenuKeybind
-
-MenuGroup:AddToggle('Watermark', {
-    Text = 'Show Watermark',
-    Default = true,
-    Callback = function(Value)
-        Library:SetWatermarkVisibility(Value)
-    end
-})
-
--- FPS Counter
-local FrameTimer = tick()
-local FrameCounter = 0
-local FPS = 60
-
-local WatermarkConnection = game:GetService('RunService').RenderStepped:Connect(function()
-    FrameCounter = FrameCounter + 1
-    
-    if (tick() - FrameTimer) >= 1 then
-        FPS = FrameCounter
-        FrameTimer = tick()
-        FrameCounter = 0
-    end
-    
-    if Toggles.Watermark and Toggles.Watermark.Value then
-        Library:SetWatermark(('FLYZ.X | Silent Aim | %s FPS | %s ms'):format(
-            math.floor(FPS),
-            math.floor(game:GetService('Stats').Network.ServerStatsItem['Data Ping']:GetValue())
-        ))
-    end
-end)
 
 -- Addons
 ThemeManager:SetLibrary(Library)
@@ -669,7 +426,4 @@ SaveManager:LoadAutoloadConfig()
 
 print("=== FLYZ.X Silent Aim Loaded ===")
 print("All features are OFF by default")
-print("Press End to open/close menu")
-print("Press MB2 (Right Mouse Button) to toggle Silent Aim")
-
-Library:Notification("FLYZ.X Silent Aim Loaded! Press MB2 to toggle", 3)
+Library:Notification("FLYZ.X Silent Aim Loaded!", 3)
